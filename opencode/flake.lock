@@ -91,40 +91,38 @@
     "opencode-darwin-arm64": {
       "flake": false,
       "locked": {
-        "lastModified": 1794899125,
-        "narHash": "sha256-bRRZzeigjzR+dVD9Lw0IKClTx7JqKk5O2//34JsKhic=",
+        "lastModified": 315532800,
+        "narHash": "sha256-I4tqdx6iakdd3jGy2INguPDg5BLWHf2b2JTpO+DS5Ig=",
         "type": "tarball",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-darwin-arm64.zip"
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-darwin-arm64.zip"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-darwin-arm64.zip"
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-darwin-arm64.zip"
       }
     },
     "opencode-linux-arm64": {
       "flake": false,
       "locked": {
-        "lastModified": 1794898323,
-        "narHash": "sha256-n474nc81ijghcaRsA8m6m//EmnNZlgXb1KPfcERPaFw=",
+        "narHash": "sha256-IiP3dXt+jEZuFo3fbwox+GUxEH7N7NXdToDw63mowhQ=",
         "type": "tarball",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-arm64.tar.gz"
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-arm64.tar.gz"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-arm64.tar.gz"
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-arm64.tar.gz"
       }
     },
     "opencode-linux-x64": {
       "flake": false,
       "locked": {
-        "lastModified": 1794898326,
-        "narHash": "sha256-HhpVEALiQ9zOqjSIwW3RRKhwi8erFxx8nCfwyj71ZD8=",
+        "narHash": "sha256-ydpRwOL5oC0HL762ZOcZf49er7lIx8AGGeSBalhTXxo=",
         "type": "tarball",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64-baseline.tar.gz"
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-x64-baseline.tar.gz"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64-baseline.tar.gz"
+        "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-x64-baseline.tar.gz"
       }
     },
     "root": {
