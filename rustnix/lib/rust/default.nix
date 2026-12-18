@@ -1,4 +1,7 @@
-{fenix}: let
+{
+  fenix,
+  crane,
+}: let
   utils = import ../utils.nix;
 
   mkPkgs = {
@@ -85,6 +88,14 @@
       rustc = toolchain;
     };
 
+  # The function form splices the toolchain, which crane requires when
+  # cross-compiling; a bare derivation triggers a crane evaluation warning.
+  mkCraneLib = {
+    pkgs,
+    toolchain,
+  }:
+    (crane.mkLib pkgs).overrideToolchain (_: toolchain);
+
   # Configure cross-compilation pkgs for a specific target
   mkCrossPkgs = {
     system,
@@ -122,6 +133,10 @@
         [
           stable.cargo
           (rustcFor system)
+          # Build-script and proc-macro stdlib for the build system. Cargo
+          # compiles them for its host, so a target-only stdlib fails the build
+          # with "can't find crate for std".
+          stable.rust-std
           targets.${fenixTarget}.stable.rust-std # Target-specific stdlib
         ]
         ++ (map (t: targets.${t}.stable.rust-std) additionalTargets)
@@ -138,98 +153,170 @@
     inherit toolchain;
   };
 
-  # Assemble the final package attribute set from components
+  # Assemble the package attribute set from components. `default` and the `<pname>`
+  # key both hold the built-from-source derivation; `deps`, `bundle` and
+  # `install-from-release` are added only when the caller asked for them.
   mkPackageSet = {
-    defaultPackage,
-    mainPackage,
-    packageName ? null,
-    aliases ? [],
+    binaryPackage,
+    bundlePackage ? null,
+    depsPackage ? null,
+    installPackage ? null,
+    pname,
   }: let
-    basePackages = {default = defaultPackage;};
-    namedPackage =
-      if packageName != null
-      then {${packageName} = mainPackage;}
+    # The deps drv is exported under its own name so a binary cache can build and
+    # push it before anything else.
+    depsPackages =
+      if depsPackage != null
+      then {
+        deps = depsPackage;
+        "${pname}-deps" = depsPackage;
+      }
       else {};
-    aliasPackages = builtins.listToAttrs (map (alias: {
-        name = alias;
-        value = mainPackage;
-      })
-      aliases);
+    bundlePackages =
+      if bundlePackage != null
+      then {bundle = bundlePackage;}
+      else {};
+    installPackages =
+      if installPackage != null
+      then {"install-from-release" = installPackage;}
+      else {};
   in
-    basePackages // namedPackage // aliasPackages;
+    {
+      default = binaryPackage;
+      "${pname}" = binaryPackage;
+    }
+    // depsPackages
+    // bundlePackages
+    // installPackages;
 
+  # The caller decides which systems to build: this returns one result for the
+  # `system` it is given. The argument pattern has no catch-all, so an unknown
+  # attribute (a pre-consolidation name, for instance) fails evaluation instead of
+  # being ignored.
   buildTargetOutputs = {
-    archiveAndHash ? false,
-    buildInputs ? [],
-    cargoLock,
-    cargoToml,
-    extraArgs ? {},
-    extras ? [],
-    installData,
-    linuxVariant ? "musl",
-    nativeBuildInputs ? [],
-    nixpkgs,
-    overlays,
-    packageName ? null,
-    workspaceMember ? null,
-    pkgs,
     src,
     system,
-    supportedTargets,
-    aliases ? [],
-    additionalTargets ? [],
-  }:
-    if !(builtins.elem system supportedTargets)
-    then {}
-    else let
-      cross = mkCrossPkgs {
-        inherit system nixpkgs overlays additionalTargets extras linuxVariant;
-        target = system;
-      };
+    nixpkgs,
+    cargoToml,
+    cargoLock,
+    overlays ? [],
+    pname ? null,
+    version ? null,
+    workspaceMember ? null,
+    depsExtraArgs ? {},
+    extraArgs ? {},
+    checks ? {},
+    bundle ? false,
+    installData ? null,
+  }: let
+    cross = mkCrossPkgs {
+      inherit system nixpkgs overlays;
+      target = system;
+    };
 
-      mergedExtraArgs =
-        extraArgs
-        // {
-          buildInputs = (extraArgs.buildInputs or []) ++ buildInputs;
-          nativeBuildInputs = (extraArgs.nativeBuildInputs or []) ++ nativeBuildInputs;
-        };
+    # Both crane derivations of the workspace split (deps and final) take the
+    # toolchain and native inputs of this target, so the deps cache stays valid
+    # for it.
+    craneLib = mkCraneLib {
+      inherit (cross) pkgs toolchain;
+    };
 
-      binaryPackage = cross.callPackage ./build.nix {
-        inherit cargoToml cargoLock src workspaceMember;
-        extraArgs = mergedExtraArgs;
-        inherit (cross) toolchain;
-      };
+    # The single name/version site for the whole chain. A caller `pname` wins on
+    # both paths; otherwise the parsed Cargo.toml decides, and `workspaceMember`
+    # supplies the name only when it is set. `pname`/`version` are read here and
+    # nowhere else, so the package set keys, the bundle name and both derivations
+    # agree.
+    resolvedPname =
+      if pname != null
+      then pname
+      else if workspaceMember != null
+      then workspaceMember
+      else if cargoToml ? package
+      then cargoToml.package.name
+      else cargoToml.workspace.package.name;
 
-      archiveAndHashLib = import ../archiveAndHash.nix;
-      distributionBundle = archiveAndHashLib {
-        inherit pkgs;
-        drv = binaryPackage;
-        name =
-          if workspaceMember != null
-          then workspaceMember
-          else if cargoToml ? package
-          then cargoToml.package.name
-          else cargoToml.workspace.package.name;
-      };
+    resolvedVersion =
+      if version != null
+      then version
+      else if cargoToml ? package
+      then cargoToml.package.version
+      else cargoToml.workspace.package.version;
 
-      mainPackage =
-        if archiveAndHash
-        then distributionBundle
-        else binaryPackage;
+    # crane splices `clippy`/`rustfmt` from the toolchain the deps and final
+    # derivations share, and that toolchain carries neither component by default.
+    # The checks get them from the same fenix release instead, so the versions
+    # match rustc and enabling checks does not change the deps drv.
+    checkTools = {
+      inherit (fenix.packages.${system}.stable) clippy rustfmt;
+    };
 
-      defaultPackage =
-        if installData != null && installData ? ${system}
-        then
-          pkgs.callPackage ./install.nix {
-            inherit cargoToml workspaceMember;
-            data = installData.${system};
-          }
-        else mainPackage;
-    in
-      mkPackageSet {
-        inherit defaultPackage mainPackage packageName aliases;
-      };
+    # `checks = {}` means no check derivations, which `build.nix` spells `null`.
+    # The whole-workspace path returns both derivations of the crane split; the
+    # member path returns the single `buildRustPackage` derivation.
+    buildResult = cross.callPackage ./build.nix {
+      inherit cargoLock checkTools depsExtraArgs extraArgs craneLib src workspaceMember;
+      inherit (cross) toolchain;
+      checks =
+        if checks == {}
+        then null
+        else checks;
+      pname = resolvedPname;
+      version = resolvedVersion;
+    };
+
+    binaryPackage =
+      if workspaceMember != null
+      then buildResult
+      else buildResult.final;
+
+    # A member build is a single derivation, so it has no deps drv to export.
+    depsPackage =
+      if workspaceMember != null
+      then null
+      else buildResult.deps;
+
+    # A member build produces no checks either.
+    checkPackages =
+      if workspaceMember != null
+      then {}
+      else buildResult.checks;
+
+    # `bundle = true` replaces the second `buildTargetOutputs` call a consumer used
+    # to make with `archiveAndHash = true`.
+    bundlePackage =
+      if bundle
+      then
+        (import ../archiveAndHash.nix) {
+          drv = binaryPackage;
+          inherit (cross) pkgs;
+          name = resolvedPname;
+        }
+      else null;
+
+    # The release installer reads a published archive, so it is an extra key and not
+    # `default`: `default` always holds the built-from-source derivation.
+    installPackage =
+      if installData != null && installData ? ${system}
+      then
+        cross.pkgs.callPackage ./install.nix {
+          data = installData.${system};
+          pname = resolvedPname;
+          version = resolvedVersion;
+        }
+      else null;
+
+    packageSet = mkPackageSet {
+      inherit binaryPackage bundlePackage depsPackage installPackage;
+      pname = resolvedPname;
+    };
+  in {
+    packages = packageSet;
+    checks = checkPackages;
+    # The instance the derivations were built with: for a Linux target this is the
+    # static musl cross set, not the caller's native `pkgs`.
+    inherit (cross) pkgs;
+  };
 in {
-  inherit buildTargetOutputs mkCrossPkgs mkPackageSet mkPkgs mkToolchain mkRustPlatform;
+  inherit buildTargetOutputs mkCraneLib mkCrossPkgs mkPackageSet mkPkgs mkToolchain mkRustPlatform;
   overlays.fenix = fenix.overlays.default;
 }

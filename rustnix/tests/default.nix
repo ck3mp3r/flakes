@@ -104,7 +104,6 @@
     targetMapping = {
       x86_64-linux = utils.getTarget {system = "x86_64-linux";};
       aarch64-linux = utils.getTarget {system = "aarch64-linux";};
-      x86_64-darwin = utils.getTarget {system = "x86_64-darwin";};
       aarch64-darwin = utils.getTarget {system = "aarch64-darwin";};
     };
 
@@ -112,7 +111,6 @@
     systemMapping = {
       x86_64-linux = utils.systemMap "x86_64-linux";
       aarch64-linux = utils.systemMap "aarch64-linux";
-      x86_64-darwin = utils.systemMap "x86_64-darwin";
       aarch64-darwin = utils.systemMap "aarch64-darwin";
     };
   };
@@ -122,7 +120,6 @@
     targets = {
       "x86_64-linux" = "x86_64-unknown-linux-musl";
       "aarch64-linux" = "aarch64-unknown-linux-musl";
-      "x86_64-darwin" = "x86_64-apple-darwin";
       "aarch64-darwin" = "aarch64-apple-darwin";
     };
 
@@ -134,10 +131,6 @@
       "aarch64-linux" = {
         arch = "aarch64";
         platform = "linux";
-      };
-      "x86_64-darwin" = {
-        arch = "x86_64";
-        platform = "darwin";
       };
       "aarch64-darwin" = {
         arch = "aarch64";

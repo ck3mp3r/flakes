@@ -1,0 +1,10 @@
+[workspace]
+members = ["crates/app", "crates/lib"]
+# A path dependency of `split-app`'s dev-dependencies. Excluding it keeps it out
+# of `cargo build` while `cargo test --no-run` still compiles it.
+exclude = ["crates/devkit"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

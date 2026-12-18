@@ -1,0 +1,4 @@
+[package]
+name = "split-lib"
+version.workspace = true
+edition.workspace = true

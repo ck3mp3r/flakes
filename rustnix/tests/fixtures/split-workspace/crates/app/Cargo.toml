@@ -1,0 +1,10 @@
+[package]
+name = "split-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+split-lib = { path = "../lib" }
+
+[dev-dependencies]
+split-devkit = { path = "../devkit" }

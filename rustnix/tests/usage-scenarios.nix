@@ -64,7 +64,7 @@
     # Scenario 2: CI on x86_64 Linux building for release targets
     ci_x86_multi_target = mockRustnixUsage {
       buildSystem = "x86_64-linux";
-      targets = ["x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin"];
+      targets = ["x86_64-linux" "aarch64-linux" "aarch64-darwin"];
       cargoToml = {
         package = {
           name = "server";
@@ -104,7 +104,6 @@
       commands = [
         "nix build .#packages.x86_64-linux.server" # Native Linux
         "nix build .#packages.aarch64-linux.server" # Cross to ARM Linux
-        "nix build .#packages.x86_64-darwin.server" # Cross to Intel Mac
         "nix build .#packages.aarch64-darwin.server" # Cross to ARM Mac
       ];
       buildSystem = "x86_64-linux";
@@ -140,7 +139,6 @@
       ciPackages = scenarios.ci_x86_multi_target.packages;
     in
       assert ciPackages."aarch64-linux".toolchainFrom == "x86_64-linux";
-      assert ciPackages."x86_64-darwin".toolchainFrom == "x86_64-linux";
       assert ciPackages."x86_64-linux".toolchainFrom == "x86_64-linux"; "✓ Toolchain always comes from build system";
 
     # Verify nixpkgs configuration

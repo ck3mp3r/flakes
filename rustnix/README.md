@@ -1,18 +1,18 @@
 # rustnix
 
-Reusable Nix library functions for multi-architecture Rust builds with internalized fenix toolchain management, artifact archiving/hashing, and platform/architecture helpers.
+Reusable Nix library functions for multi-architecture Rust builds with fenix toolchain management, artifact archiving/hashing, and platform/architecture helpers.
 
 ## Provided Utilities
 
 ### Rust Build Functions
 
-- **`buildTargetOutputs`**: Multi-architecture Rust build helper. Builds Rust projects for the current system (when it's in `supportedTargets`), handles cross-compilation automatically, and optionally archives/hashes outputs.
+- **`buildTargetOutputs`**: Rust build helper for one system. Builds the package with the crane split, and returns `{ packages; checks; pkgs; }`: the package set, the optional check derivations, and the pkgs instance the derivations were built with.
 - **`mkPkgs`**: Import nixpkgs with standard configuration (allowUnfree, optional crossSystem support).
 - **`mkToolchain`**: Create a Rust toolchain with fenix, supporting additional targets and extra components (rustfmt, clippy, rust-analyzer, llvm-tools, rust-src, rustc-dev).
 - **`mkRustPlatform`**: Convenience function combining `mkPkgs` and `mkToolchain` to create a configured Rust platform.
 - **`overlays.fenix`**: Fenix overlay for consumers who need direct access to fenix packages.
 - **mkCrossPkgs**: Configure cross-compilation pkgs and toolchain for a specific target. Returns { callPackage, pkgs, toolchain }.
-- **mkPackageSet**: Assemble package attribute sets from components (default, named, aliases).
+- **mkPackageSet**: Assemble the package attribute set from components (`default`, `<pname>`, the deps keys, and the optional `bundle` and `install-from-release` keys).
 ### Helper Functions
 
 - **`archiveAndHash`**: Archive a build output into a `.tgz` and generate both a Nix-style hash and a standard SHA256 hash, all with user-friendly names. Useful for distributing and verifying build artifacts.
@@ -24,7 +24,7 @@ Reusable Nix library functions for multi-architecture Rust builds with internali
 
 ### Flake Inputs
 
-Add this flake as an input to your own flake. **Note:** fenix is now internalized, so you only need `nixpkgs` and `rustnix`:
+Add this flake as an input to your own flake. **Note:** the only inputs you declare are `nixpkgs` and `rustnix`:
 
 ```nix
 inputs = {
@@ -53,55 +53,209 @@ rust = rustnix.lib.rust;
 
 ### `buildTargetOutputs`
 
-Builds a Rust package for the current system (when supported). Returns packages for the current system only, not all targets.
+Builds one Rust package for the `system` it is given, and returns the package set, the check derivations and the pkgs instance that built them.
 
 **Parameters:**
 ```nix
 {
   # Required
-  system               # Build system (e.g., "x86_64-linux")
-  supportedTargets     # List of supported systems (e.g., ["x86_64-linux" "aarch64-linux"])
-  nixpkgs              # nixpkgs flake input
-  pkgs                 # pkgs instance for the build system
   src                  # Source directory
+  system               # Build system (e.g., "x86_64-linux")
+  nixpkgs              # nixpkgs flake input
   cargoToml            # Parsed Cargo.toml (use builtins.fromTOML)
   cargoLock            # Cargo.lock reference { lockFile = ./Cargo.lock; }
 
   # Optional
   overlays             # List of nixpkgs overlays (default: [])
-  archiveAndHash       # Create .tgz archive (default: false)
-  packageName          # Custom package name (default: null, uses cargoToml.package.name)
-  aliases              # List of package aliases (default: [])
-  linuxVariant         # "musl" or "gnu" (default: "musl")
-  buildInputs          # Additional build dependencies (default: [])
-  nativeBuildInputs    # Additional native build dependencies (default: [])
-  extraArgs            # Additional args passed to build (default: {})
-  installData          # Pre-built installer data by system (default: null)
-  additionalTargets    # Extra Rust targets (e.g., ["wasm32-unknown-unknown"]) (default: [])
-  extras               # Extra fenix components (e.g., ["llvm-tools" "rust-src"]) (default: [])
+  pname                # Package name, both build paths (default: null, falls back to workspaceMember, then cargoToml.package.name, then cargoToml.workspace.package.name)
+  version              # Package version (default: null, falls back to cargoToml.package.version, then cargoToml.workspace.package.version)
+  workspaceMember      # Build one member with `-p <name>` instead of the workspace (default: null)
+  depsExtraArgs        # Additional args passed to the deps build only (default: {})
+  extraArgs            # Additional args passed to the final build (default: {})
+  checks               # Check derivations to build: { nextest; clippy; fmt; } (default: {})
+  bundle               # Also produce the .tgz archive under `bundle` (default: false)
+  installData          # Pre-built release archives by system, adds `install-from-release` (default: null)
 }
 ```
 
-**Returns:**
-- Empty set `{}` if current system is not in `supportedTargets`
-- Otherwise: `{ default = derivation; packageName = derivation; ...aliases... }`
+`buildTargetOutputs` accepts exactly the 14 parameters listed above. The
+argument pattern has no catch-all, so any other attribute fails evaluation
+instead of being silently ignored. Extra native inputs go in
+`extraArgs.nativeBuildInputs`, and `bundle = true` produces the archive in the
+same call.
 
-**Example:**
+**Returns:** always the same three keys:
+
+```nix
+{
+  packages = { default; "<pname>"; deps; "<pname>-deps"; ... };  # derivations only
+  checks = { nextest; clippy; fmt; };                           # {} when none asked
+  pkgs;                                                         # the instance the derivations were built with
+}
+```
+
+`packages` holds `default` and `"<pname>"` (the same built-from-source
+derivation), plus `deps` and `"<pname>-deps"` for a whole-workspace build, plus
+`bundle` when `bundle = true`, plus `install-from-release` when `installData` is
+set. A member build has no deps keys: `default` and `"<pname>"` only, plus
+`bundle`/`install-from-release` when asked.
+
+**Build split:** a whole-workspace build runs as two crane derivations.
+`buildDepsOnly` builds the dependency graph from `Cargo.lock` and the `Cargo.toml`
+files alone, so crate source edits keep that derivation cached. The final
+derivation compiles the workspace crates and consumes the dependency artifacts
+through `cargoArtifacts`. A member build (`workspaceMember = "name"`) does not
+split: it keeps the single `buildRustPackage` derivation.
+
+The split is internal: `packages.default` is the final derivation in both
+paths.
+
+The returned `packages` set also carries the deps derivation, under `deps` and
+under `<pname>-deps`. Both keys point at the same derivation that
+`packages.default.cargoArtifacts` references, so CI can build and push it before
+the final build:
+
+```nix
+build.packages.deps                  # crane's buildDepsOnly output
+build.packages."my-workspace-deps"   # the same derivation
+```
+
+A member build is a single derivation and exports no deps attribute.
+
+The deps derivation does not see all of `extraArgs`. It sees a fixed set of
+attributes that change how the dependency graph compiles (`pname`, `version`,
+`src`, `cargoLock`, `outputHashes`, `strictDeps`, `buildInputs`,
+`nativeBuildInputs`) plus `depsExtraArgs`. Everything else reaches the final
+derivation only.
+
+That keeps caller-volatile values out of the deps hash. `env` is the common case:
+a CI commit SHA or a timestamp there changes the deps derivation on every commit,
+so the binary cache never hits. The build and install hooks are dropped for the
+same reason, and so is `doCheck`. Crane skips its check phase when `doCheck` is
+false, and that phase runs `cargo test --no-run`, which is what compiles the
+dev-dependencies into the cached artifacts. Because `doCheck` is not forwarded,
+crane's default build and check commands apply to the deps derivation:
+`cargo check --all-targets`, then `cargo build`, then `cargo test --no-run`.
+
+Pass an environment variable that changes how dependencies compile (for example
+`PKG_CONFIG_PATH` or a `*-sys` crate's system-library switch) through
+`depsExtraArgs`. A variable that only affects the final crate build belongs in
+`extraArgs.env`:
+
+```nix
+buildTargetOutputs {
+  # ...
+  extraArgs = {
+    doCheck = false;
+    env.AGENT_GIT_SHA = self.rev or "dirty";
+  };
+  depsExtraArgs.env = {
+    PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
+  };
+}
+```
+
+`depsExtraArgs` has no effect on a member build (`workspaceMember = "name"`),
+which is a single `buildRustPackage` derivation.
+
+**Checks:** pass `checks` to build the crane check derivations next to the
+final one. The default, `{}`, produces none. The value is an attrset with
+optional keys `nextest`, `clippy` and `fmt`; each value is forwarded to the
+matching crane call as extra arguments:
+
+```nix
+buildTargetOutputs {
+  # ...
+  checks = {
+    nextest = {
+      nativeCheckInputs = [pkgs.nushell]; # tools the test suite spawns
+      env.TEST_DATA = "/build/data"; # check-only environment
+      partitions = 4; # cargo-nextest partitioning
+      partitionType = "hash";
+    };
+    clippy = {}; # cargoClippyExtraArgs, env, nativeCheckInputs, ...
+    fmt = {}; # rustFmtExtraArgs, env, nativeCheckInputs, ...
+  };
+}
+```
+
+`nextest` and `clippy` take the deps derivation through `cargoArtifacts`, so
+they reuse its artifacts. `fmt` does not: it reads sources only. Inputs the
+checks need (`nativeCheckInputs`, `env`) stay out of the deps derivation, so
+enabling a check does not change its hash. `clippy` and `rustfmt` come from the
+same fenix release as rustc, so their versions match the toolchain.
+
+`checks` sits beside `packages` in the single return, so a flake-parts consumer
+binds both without tripping the `package` type check on `perSystem`. One call also
+covers the archive (`bundle = true`) and the release installer
+(`installData`), so there is no second call to keep in sync:
+
 ```nix
 let
-  rustBuild = rustnix.lib.rust.buildTargetOutputs {
-    inherit system pkgs;
-    nixpkgs = nixpkgs;
-    supportedTargets = [ "x86_64-linux" "aarch64-linux" ];
-    cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-    cargoLock = { lockFile = ./Cargo.lock; };
-    src = ./.;
+  build = inputs.rustnix.lib.rust.buildTargetOutputs {
+    inherit src system nixpkgs cargoToml cargoLock;
     overlays = [];
-    archiveAndHash = false;
+    extraArgs = {
+      doCheck = false;
+      nativeBuildInputs = [pkgs.pkg-config];
+    };
+    checks.nextest = {nativeCheckInputs = [pkgs.nushell];};
+    bundle = true; # packages.bundle: the .tgz plus both hashes
+    installData = {
+      ${system} = {
+        url = "https://example.invalid/my-workspace.tgz";
+        hash = "sha256-...";
+      };
+    };
   };
-in
-  rustBuild  # { default = derivation; }
+in {
+  packages = build.packages; # default, <pname>, deps, <pname>-deps, bundle, install-from-release
+  checks = build.checks; # flake-parts: lands in checks.<system>, so nix flake check runs it
+}
 ```
+
+A classic (non-flake-parts) consumer writes `packages.${system} = build.packages;`
+and `checks.${system} = build.checks;` instead.
+
+`default` always holds the built-from-source derivation. The release installer,
+also built from source but from a published archive, is the separate
+`install-from-release` key. A member build produces no checks and no deps keys:
+`checks` is `{}`, and `packages` holds `default` and `<pname>`, plus
+`bundle`/`install-from-release` when asked.
+
+### Per-crate flags for `-sys` crates
+
+`*-sys` crates decide system vs bundled inside their build scripts. Those
+build scripts run while the deps derivation compiles the dependencies, so
+their flags belong in `depsExtraArgs.env`, where they key the deps
+derivation by design. A flag that reaches only `extraArgs.env` changes
+nothing: the final derivation reuses the cached dependency artifacts and
+never reruns the dependency build scripts. Final-only env is for values
+the workspace's own crates read (for example a git SHA). Never place a
+volatile value in `depsExtraArgs`.
+
+```nix
+buildTargetOutputs {
+  # ...
+  extraArgs = {
+    doCheck = false;
+    env.AGENT_GIT_SHA = self.rev or "dirty";
+    buildInputs = [ pkgs.aws-lc ];
+  };
+  # `-sys` flags key the deps derivation: they decide bundled vs system
+  # while the deps build compiles the `*-sys` crates.
+  depsExtraArgs.env = {
+    PKG_CONFIG_PATH = "${pkgs.libgit2.dev}/lib/pkgconfig:${pkgs.aws-lc.dev}/lib/pkgconfig";
+    AWS_LC_SYS_USE_SYSTEM = "1";
+    LIBSQLITE3_SYS_USE_PKG_CONFIG = "0";
+  };
+}
+```
+
+Source-level per-crate fixes (patching one dependency crate) use crane's
+`overrideVendorCargoPackage` / `overrideVendorGitCheckout`. Define the
+override attrset once and merge an identical copy into both `extraArgs`
+and `depsExtraArgs` so both vendor runs match.
 
 ### `mkPkgs`
 
@@ -223,19 +377,22 @@ Configure cross-compilation nixpkgs and toolchain for a specific target.
 
 ### `mkPackageSet`
 
-Assemble the final package attribute set from components.
+Assemble the package attribute set from components.
 
 **Parameters:**
 ```nix
 {
-  defaultPackage   # The default package derivation
-  mainPackage      # The main (named) package derivation
-  packageName      # Custom package name (default: null)
-  aliases          # List of alias names (default: [])
+  binaryPackage    # The built-from-source derivation (`default` and `<pname>`)
+  pname            # Package name, used for the `<pname>` and `<pname>-deps` keys
+  depsPackage      # The deps derivation to export, or null (default: null)
+  bundlePackage    # The archive bundle, or null (default: null)
+  installPackage   # The release installer, or null (default: null)
 }
 ```
 
-**Returns:** `{ default = defaultPackage; } // optional named package // optional aliases`
+**Returns:** `{ default; "<pname>"; }` plus `deps`/`"<pname>-deps"` when
+`depsPackage` is set, `bundle` when `bundlePackage` is set, and
+`install-from-release` when `installPackage` is set.
 
 ## Complete Examples
 
@@ -252,19 +409,19 @@ Assemble the final package attribute set from components.
 
   outputs = inputs @ { flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
-      systems = ["x86_64-linux" "aarch64-linux" "aarch64-darwin" "x86_64-darwin"];
+      systems = ["x86_64-linux" "aarch64-linux" "aarch64-darwin"];
 
-      perSystem = { pkgs, system, ... }: {
-        packages = inputs.rustnix.lib.rust.buildTargetOutputs {
-          inherit system pkgs;
+      perSystem = { system, ... }: let
+        build = inputs.rustnix.lib.rust.buildTargetOutputs {
+          inherit system;
           nixpkgs = inputs.nixpkgs;
-          supportedTargets = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
           cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
           cargoLock = { lockFile = ./Cargo.lock; };
           src = ./.;
-          overlays = [];
-          archiveAndHash = false;
         };
+      in {
+        packages = build.packages;
+        checks = build.checks;
       };
     };
 }
@@ -275,25 +432,17 @@ This creates:
 packages.x86_64-linux.default      # x86_64 Linux package
 packages.aarch64-linux.default     # ARM64 Linux package
 packages.aarch64-darwin.default    # ARM64 macOS package
-packages.x86_64-darwin.default     # (empty, not in supportedTargets)
 ```
 
-### With Archive and Custom Package Name
+### With the Archive Bundle
 
 ```nix
-packages = inputs.rustnix.lib.rust.buildTargetOutputs {
-  inherit system pkgs;
-  nixpkgs = inputs.nixpkgs;
-  supportedTargets = [ "x86_64-linux" "aarch64-linux" ];
-  cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-  cargoLock = { lockFile = ./Cargo.lock; };
-  src = ./.;
-  overlays = [];
-  archiveAndHash = true;  # Creates .tgz archive with hashes
-  packageName = "my-tool";
-  aliases = [ "mt" ];
+build = inputs.rustnix.lib.rust.buildTargetOutputs {
+  inherit src system nixpkgs cargoToml cargoLock;
+  pname = "my-tool";
+  bundle = true; # packages.bundle holds the .tgz plus both hashes
 };
-# Returns: { default = archive; my-tool = archive; mt = archive; }
+# build.packages = { default; my-tool; deps; my-tool-deps; bundle; }
 ```
 
 ### Custom Rust Toolchain for Development
@@ -396,17 +545,18 @@ in
 
 ## Cross-Compilation
 
-Cross-compilation happens automatically when the build system differs from the target system. The library:
+Each call builds for the `system` it is given. Call `buildTargetOutputs` once per
+system in your `perSystem` block; your `perSystem` decides which systems exist.
 
-1. Checks if current `system` is in `supportedTargets`
-2. If not supported, returns empty set `{}`
-3. If supported, builds for the current system using appropriate toolchain
-4. Handles musl static linking for Linux targets automatically
+For a Linux system the build uses the static musl cross instance, and the return
+hands it back:
 
-**Example:** Building on x86_64-linux for aarch64-linux:
-- Build system: `x86_64-linux`
-- Target system: `aarch64-linux`
-- Library automatically configures cross-compilation toolchain
+- `result.pkgs` is the instance the derivations were built with. On Linux it is
+the static musl set (`result.pkgs.stdenv.hostPlatform.isStatic`), not the pkgs
+instance of your flake.
+
+**Example:** `perSystem` for `aarch64-linux`, built from an `x86_64-linux` host,
+returns packages whose `pkgs` is the `aarch64-unknown-linux-musl` static set.
 
 ## Development
 
@@ -422,22 +572,11 @@ The dev shell includes:
 
 ## Notes
 
-- **No `--no-pure-eval` needed**: Previous devenv dependency has been removed
-- **fenix is internalized**: Consumers don't need to add fenix as a direct input
+- **Pure evaluation**: the library evaluates in pure mode
+- **fenix input**: fenix is a rustnix-internal input; consumers declare only `nixpkgs` and `rustnix`
 - **Static linking by default**: Linux targets use musl for static binaries
-- **Per-system packages**: `buildTargetOutputs` only returns packages for the current system
+- **Per-system results**: `buildTargetOutputs` returns one result for the `system` it is given, shaped `{ packages; checks; pkgs; }`
 - **packages.toolchain**: Pre-built stable Rust toolchain available as a flake package output (`inputs.rustnix.packages.${system}.toolchain`)
 - **packages.cargo-llvm-cov**: cargo-llvm-cov built without the upstream test suite; also provided by `devShells.coverage`
-
-## Migration from Old API
-
-If migrating from an older version of rustnix:
-
-1. **Remove fenix input**: No longer needed as a direct input
-2. **Remove devenv input**: No longer used
-3. **Remove `--no-pure-eval`**: No longer required
-4. **Update `buildTargetOutputs` calls**: Remove `fenix` parameter
-5. **Update package structure expectations**: Packages are now per-system, not nested by target
-6. **Add `overlays.fenix`**: If you need direct fenix access, use `rustnix.lib.rust.overlays.fenix`
 
 See the source in `lib/` for more information on available helpers and detailed options.
