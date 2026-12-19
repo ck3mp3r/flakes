@@ -35,4 +35,4 @@ jobs:
         with:
           github-token: ${{ steps.generate-token.outputs.token }}
           name: flakes
-          flakes: k8s-utils opencode rustnix slidev topiary-nu
+          flakes: k8s-utils rustnix slidev topiary-nu

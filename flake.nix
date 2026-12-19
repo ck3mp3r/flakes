@@ -56,7 +56,7 @@
             echo "🚀 Welcome to ck3mp3r/flakes development environment!"
             echo ""
             echo "Using packages from: base-nixpkgs"
-            echo "Nix flakes: base-nixpkgs, k8s-utils, opencode, rustnix, slidev, topiary-nu"
+            echo "Nix flakes: base-nixpkgs, k8s-utils, rustnix, slidev, topiary-nu"
             echo ""
           '';
         };

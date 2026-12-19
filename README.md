@@ -8,7 +8,6 @@ A collection of useful Nix flakes providing packaged software and tools.
 |-------|-------------|-------------|
 | [📦 base-nixpkgs](./base-nixpkgs/) | Pinned nixpkgs (unstable & stable) for consistent package versions | See usage below |
 | [☸️ k8s-utils](./k8s-utils/) | Comprehensive Kubernetes CLI tools bundle | `nix shell github:ck3mp3r/flakes?dir=k8s-utils` |
-| [💻 opencode](./opencode/) | AI coding agent with pre-populated cache and offline support | `nix run github:ck3mp3r/flakes?dir=opencode` |
 | [🧰 rustnix](./rustnix/) | Reusable Nix library functions for Rust multiarch and artifact packaging | See [README](./rustnix/README.md) |
 | [📊 slidev](./slidev/) | Presentation slides for developers | `nix run github:ck3mp3r/flakes?dir=slidev` |
 | [🖥️ tmux](./tmux/) | Portable tmux with Catppuccin theme and system monitoring | `nix run github:ck3mp3r/flakes?dir=tmux` |
@@ -35,7 +34,7 @@ nix profile install github:ck3mp3r/flakes?dir=<flake-name>
 }
 ```
 
-Replace `<flake-name>` with `base-nixpkgs`, `k8s-utils`, `tmux`, `topiary-nu`, `rustnix`, `slidev`, or `opencode`.
+Replace `<flake-name>` with `base-nixpkgs`, `k8s-utils`, `tmux`, `topiary-nu`, `rustnix`, or `slidev`.
 
 ## Using base-nixpkgs
 
