@@ -285,7 +285,7 @@
       then
         (import ../archiveAndHash.nix) {
           drv = binaryPackage;
-          inherit (cross) pkgs;
+          pkgs = mkPkgs {inherit system nixpkgs overlays;};
           name = resolvedPname;
         }
       else null;
