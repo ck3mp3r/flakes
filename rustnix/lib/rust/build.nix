@@ -1,7 +1,6 @@
 {
   cargoLock,
   checks ? null,
-  checkTools ? {},
   craneLib,
   depsExtraArgs ? {},
   extraArgs ? {},
@@ -101,17 +100,14 @@ in
     checkBaseArgs = sharedArgs // {cargoArtifacts = deps;};
 
     # `overrideToolchain` splices `clippy`/`rustfmt` from the shared toolchain,
-    # which carries neither component unless a caller asks for them. The tools
-    # from the same fenix release go here instead, so the versions match rustc
-    # and the shared toolchain, and therefore the deps drv, stays untouched.
-    mkCheckArgs = base: extraArgs: tools:
+    # which carries both, so the checks need no extra tools.
+    mkCheckArgs = base: extraArgs:
       base
       // extraArgs
       // {
         nativeBuildInputs =
           (base.nativeBuildInputs or [])
-          ++ (extraArgs.nativeBuildInputs or [])
-          ++ tools;
+          ++ (extraArgs.nativeBuildInputs or []);
       };
 
     checkDrvs =
@@ -119,22 +115,14 @@ in
       then {}
       else
         pkgs.lib.optionalAttrs (checks ? nextest) {
-          nextest = craneLib.cargoNextest (mkCheckArgs checkBaseArgs checks.nextest []);
+          nextest = craneLib.cargoNextest (mkCheckArgs checkBaseArgs checks.nextest);
         }
         // pkgs.lib.optionalAttrs (checks ? clippy) {
-          clippy = craneLib.cargoClippy (
-            mkCheckArgs checkBaseArgs checks.clippy (
-              pkgs.lib.optional (checkTools ? clippy) checkTools.clippy
-            )
-          );
+          clippy = craneLib.cargoClippy (mkCheckArgs checkBaseArgs checks.clippy);
         }
         // pkgs.lib.optionalAttrs (checks ? fmt) {
           # `cargoFmt` sets `cargoArtifacts = null`: it reads sources only.
-          fmt = craneLib.cargoFmt (
-            mkCheckArgs sharedArgs checks.fmt (
-              pkgs.lib.optional (checkTools ? rustfmt) checkTools.rustfmt
-            )
-          );
+          fmt = craneLib.cargoFmt (mkCheckArgs sharedArgs checks.fmt);
         };
   in {
     final = craneLib.buildPackage (finalArgs
