@@ -138,6 +138,11 @@
           # with "can't find crate for std".
           stable.rust-std
           targets.${fenixTarget}.stable.rust-std # Target-specific stdlib
+          # crane splices `clippy`/`rustfmt` from the toolchain, and the clippy
+          # driver resolves its sysroot from its own package, so the components
+          # belong in this shared toolchain whose sysroot carries both stdlibs.
+          stable.clippy
+          stable.rustfmt
         ]
         ++ (map (t: targets.${t}.stable.rust-std) additionalTargets)
         ++ (map (e: stable.${e}) extras)
@@ -242,19 +247,11 @@
       then cargoToml.package.version
       else cargoToml.workspace.package.version;
 
-    # crane splices `clippy`/`rustfmt` from the toolchain the deps and final
-    # derivations share, and that toolchain carries neither component by default.
-    # The checks get them from the same fenix release instead, so the versions
-    # match rustc and enabling checks does not change the deps drv.
-    checkTools = {
-      inherit (fenix.packages.${system}.stable) clippy rustfmt;
-    };
-
     # `checks = {}` means no check derivations, which `build.nix` spells `null`.
     # The whole-workspace path returns both derivations of the crane split; the
     # member path returns the single `buildRustPackage` derivation.
     buildResult = cross.callPackage ./build.nix {
-      inherit cargoLock checkTools depsExtraArgs extraArgs craneLib src workspaceMember;
+      inherit cargoLock depsExtraArgs extraArgs craneLib src workspaceMember;
       inherit (cross) toolchain;
       checks =
         if checks == {}

@@ -107,6 +107,12 @@
             inherit rustLib;
           };
 
+          toolchain-components-tests = import ./tests/toolchain-components.nix {
+            inherit system pkgs;
+            inherit (inputs) nixpkgs;
+            inherit rustLib;
+          };
+
           utility-tests = let
             testResult = import ./tests/default.nix {inherit pkgs;};
           in

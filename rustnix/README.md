@@ -182,8 +182,9 @@ buildTargetOutputs {
 `nextest` and `clippy` take the deps derivation through `cargoArtifacts`, so
 they reuse its artifacts. `fmt` does not: it reads sources only. Inputs the
 checks need (`nativeCheckInputs`, `env`) stay out of the deps derivation, so
-enabling a check does not change its hash. `clippy` and `rustfmt` come from the
-same fenix release as rustc, so their versions match the toolchain.
+enabling a check does not change its hash. `clippy` and `rustfmt` are
+components of the shared toolchain, so crane takes both from it, and the clippy
+driver resolves the sysroot that carries the host and the target stdlibs.
 
 `checks` sits beside `packages` in the single return, so a flake-parts consumer
 binds both without tripping the `package` type check on `perSystem`. One call also
