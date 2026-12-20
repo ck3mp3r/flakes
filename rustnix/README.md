@@ -70,7 +70,8 @@ Builds one Rust package for the `system` it is given, and returns the package se
   pname                # Package name, both build paths (default: null, falls back to workspaceMember, then cargoToml.package.name, then cargoToml.workspace.package.name)
   version              # Package version (default: null, falls back to cargoToml.package.version, then cargoToml.workspace.package.version)
   workspaceMember      # Build one member with `-p <name>` instead of the workspace (default: null)
-  depsExtraArgs        # Additional args passed to the deps build only (default: {})
+  commonArgs           # Args both crane derivations see identically: compile-affecting env (default: {})
+  depsExtraArgs        # Additional args passed to the deps build only: crane plumbing (default: {})
   extraArgs            # Additional args passed to the final build (default: {})
   checks               # Check derivations to build: { nextest; clippy; fmt; } (default: {})
   bundle               # Also produce the .tgz archive under `bundle` (default: false)
@@ -78,7 +79,7 @@ Builds one Rust package for the `system` it is given, and returns the package se
 }
 ```
 
-`buildTargetOutputs` accepts exactly the 14 parameters listed above. The
+`buildTargetOutputs` accepts exactly the 15 parameters listed above. The
 argument pattern has no catch-all, so any other attribute fails evaluation
 instead of being silently ignored. Extra native inputs go in
 `extraArgs.nativeBuildInputs`, and `bundle = true` produces the archive in the
@@ -125,38 +126,69 @@ A member build is a single derivation and exports no deps attribute.
 The deps derivation does not see all of `extraArgs`. It sees a fixed set of
 attributes that change how the dependency graph compiles (`pname`, `version`,
 `src`, `cargoLock`, `outputHashes`, `strictDeps`, `buildInputs`,
-`nativeBuildInputs`) plus `depsExtraArgs`. Everything else reaches the final
-derivation only.
+`nativeBuildInputs`), then `commonArgs`, then `depsExtraArgs`. Everything else
+reaches the final derivation only.
 
-That keeps caller-volatile values out of the deps hash. `env` is the common case:
-a CI commit SHA or a timestamp there changes the deps derivation on every commit,
-so the binary cache never hits. The build and install hooks are dropped for the
-same reason, and so is `doCheck`. Crane skips its check phase when `doCheck` is
-false, and that phase runs `cargo test --no-run`, which is what compiles the
-dev-dependencies into the cached artifacts. Because `doCheck` is not forwarded,
-crane's default build and check commands apply to the deps derivation:
-`cargo check --all-targets`, then `cargo build`, then `cargo test --no-run`.
+The caller arguments come in three buckets:
+
+- `commonArgs` — values that affect dependency compilation: `env`, and any
+  future compile-affecting attribute. The deps derivation, the final derivation
+  and the check derivations see them identically. A change here keys the deps
+  derivation by design.
+- `extraArgs` — final-only: hooks, `doCheck`, volatile env. A change here keys
+  only the final derivation.
+- `depsExtraArgs` — deps-only: crane plumbing for the deps derivation, such as
+  a `RUSTC_WRAPPER`-class workaround or a deps-side install-phase tweak. This is
+  rare, and `-sys` flags are not plumbing.
+
+The `env` attrsets of the buckets merge one key deep, so `extraArgs.env.X` and
+`commonArgs.env.Y` both reach the final derivation. On any other attribute set
+in two buckets, `extraArgs` wins, because it is merged last. Callers avoid the
+conflict by keeping the buckets for different purposes. Crane also forces
+`CRANE_BUILD_DEPS_ONLY = 1` into the deps env after the caller env, so a
+`commonArgs.env` key of that name is a caller error.
+
+The bucket split keeps caller-volatile values out of the deps hash. `env` is the
+common case: a CI commit SHA or a timestamp in `commonArgs.env` would change the
+deps derivation on every commit, so the binary cache would never hit. The build
+and install hooks are dropped for the same reason, and so is `doCheck`. Crane
+skips its check phase when `doCheck` is false, and that phase runs `cargo test
+--no-run`, which is what compiles the dev-dependencies into the cached artifacts.
+Because `doCheck` is not forwarded, crane's default build and check commands
+apply to the deps derivation: `cargo check --all-targets`, then `cargo build`,
+then `cargo test --no-run`.
+
+A volatile value in `extraArgs.env` leaves the dependency artifacts cached. A
+workspace crate whose build script declares `rerun-if-env-changed=X` reruns that
+build script in the final build when `X` differs from the deps build, and that
+recompiles the workspace crate only, never the dependency split.
 
 Pass an environment variable that changes how dependencies compile (for example
 `PKG_CONFIG_PATH` or a `*-sys` crate's system-library switch) through
-`depsExtraArgs`. A variable that only affects the final crate build belongs in
-`extraArgs.env`:
+`commonArgs.env`. Both derivations then see the same value. Cargo fingerprints
+the env vars a build script declares with `cargo:rerun-if-env-changed`, the
+deps derivation stores those fingerprints in the artifacts, and the final
+derivation reads them: an env that differs between the two makes the final build
+rerun the dependency build scripts and recompile the crates they steer. A
+variable that only the workspace's own crates read (a git SHA, a timestamp)
+belongs in `extraArgs.env`:
 
 ```nix
 buildTargetOutputs {
   # ...
+  commonArgs.env = {
+    PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
+  };
   extraArgs = {
     doCheck = false;
     env.AGENT_GIT_SHA = self.rev or "dirty";
   };
-  depsExtraArgs.env = {
-    PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
-  };
 }
 ```
 
-`depsExtraArgs` has no effect on a member build (`workspaceMember = "name"`),
-which is a single `buildRustPackage` derivation.
+`commonArgs` and `depsExtraArgs` have no effect on a member build
+(`workspaceMember = "name"`), which is a single `buildRustPackage` derivation:
+the member branch merges neither.
 
 **Checks:** pass `checks` to build the crane check derivations next to the
 final one. The default, `{}`, produces none. The value is an attrset with
@@ -227,36 +259,43 @@ also built from source but from a published archive, is the separate
 ### Per-crate flags for `-sys` crates
 
 `*-sys` crates decide system vs bundled inside their build scripts. Those
-build scripts run while the deps derivation compiles the dependencies, so
-their flags belong in `depsExtraArgs.env`, where they key the deps
-derivation by design. A flag that reaches only `extraArgs.env` changes
-nothing: the final derivation reuses the cached dependency artifacts and
-never reruns the dependency build scripts. Final-only env is for values
-the workspace's own crates read (for example a git SHA). Never place a
-volatile value in `depsExtraArgs`.
+build scripts run while the deps derivation compiles the dependencies, and the
+final derivation reads the fingerprints the deps build stored. A flag that
+reaches only one derivation makes those fingerprints differ, so the final build
+reruns the dependency build scripts and recompiles the crates they steer. Their
+flags therefore belong in `commonArgs.env`: both derivations see one identical
+value, and the flags key the deps derivation by design. Final-only env is for
+values the workspace's own crates read (for example a git SHA). Never place a
+volatile value in `commonArgs` or `depsExtraArgs`. `depsExtraArgs` is for crane
+plumbing on the deps build, not for `-sys` flags.
 
 ```nix
 buildTargetOutputs {
   # ...
+  # Compile-affecting values. Both the deps and the final derivation see
+  # this block identically, so the deps artifacts' fingerprints stay valid.
+  commonArgs.env = {
+    PKG_CONFIG_PATH = "${pkgs.libgit2.dev}/lib/pkgconfig:${pkgs.aws-lc.dev}/lib/pkgconfig";
+    AWS_LC_SYS_USE_SYSTEM = "1";
+    LIBSQLITE3_SYS_USE_PKG_CONFIG = "0";
+  };
+
+  # Final-only: volatile values and values only the workspace's own crates read.
   extraArgs = {
     doCheck = false;
     env.AGENT_GIT_SHA = self.rev or "dirty";
     buildInputs = [ pkgs.aws-lc ];
   };
-  # `-sys` flags key the deps derivation: they decide bundled vs system
-  # while the deps build compiles the `*-sys` crates.
-  depsExtraArgs.env = {
-    PKG_CONFIG_PATH = "${pkgs.libgit2.dev}/lib/pkgconfig:${pkgs.aws-lc.dev}/lib/pkgconfig";
-    AWS_LC_SYS_USE_SYSTEM = "1";
-    LIBSQLITE3_SYS_USE_PKG_CONFIG = "0";
-  };
+
+  # Deps-only: crane plumbing for the deps derivation (rare).
+  # depsExtraArgs = { ... };
 }
 ```
 
 Source-level per-crate fixes (patching one dependency crate) use crane's
 `overrideVendorCargoPackage` / `overrideVendorGitCheckout`. Define the
-override attrset once and merge an identical copy into both `extraArgs`
-and `depsExtraArgs` so both vendor runs match.
+override attrset once in `commonArgs` so both derivations see an identical copy
+and both vendor runs match.
 
 ### `mkPkgs`
 
