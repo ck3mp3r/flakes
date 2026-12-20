@@ -127,11 +127,8 @@
       armMacPackages = scenarios.arm_mac_multi_target.packages;
     in
       assert armMacPackages."aarch64-linux".isCrossCompiling; # Cross-compile
-      
       assert armMacPackages."x86_64-linux".isCrossCompiling; # Cross-compile
-      
       assert !armMacPackages."aarch64-darwin".isCrossCompiling; # Native
-      
         "✓ Cross-compilation detection works correctly";
 
     # Verify toolchain selection

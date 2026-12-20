@@ -60,30 +60,35 @@
   # Validations for the correct behavior
   validations = {
     # Cross-compilation detection
-    crossDetection = assert !scenarios.x86_to_x86.isCrossCompiling;
-    assert scenarios.x86_to_arm.isCrossCompiling;
-    assert scenarios.arm_mac_to_x86.isCrossCompiling;
-    assert !scenarios.arm_mac_native.isCrossCompiling; "✓ Cross-compilation detection works correctly";
+    crossDetection =
+      assert !scenarios.x86_to_x86.isCrossCompiling;
+      assert scenarios.x86_to_arm.isCrossCompiling;
+      assert scenarios.arm_mac_to_x86.isCrossCompiling;
+      assert !scenarios.arm_mac_native.isCrossCompiling; "✓ Cross-compilation detection works correctly";
 
     # Toolchain selection (always from build system)
-    toolchainSelection = assert scenarios.x86_to_arm.toolchainSystem == "x86_64-linux";
-    assert scenarios.arm_mac_to_x86.toolchainSystem == "aarch64-darwin";
-    assert scenarios.x86_to_x86.toolchainSystem == "x86_64-linux"; "✓ Toolchain comes from build system";
+    toolchainSelection =
+      assert scenarios.x86_to_arm.toolchainSystem == "x86_64-linux";
+      assert scenarios.arm_mac_to_x86.toolchainSystem == "aarch64-darwin";
+      assert scenarios.x86_to_x86.toolchainSystem == "x86_64-linux"; "✓ Toolchain comes from build system";
 
     # Nixpkgs system (always build system)
-    nixpkgsSystem = assert scenarios.x86_to_arm.nixpkgsConfig.system == "x86_64-linux";
-    assert scenarios.arm_mac_to_x86.nixpkgsConfig.system == "aarch64-darwin";
-    assert scenarios.x86_to_x86.nixpkgsConfig.system == "x86_64-linux"; "✓ Nixpkgs uses build system";
+    nixpkgsSystem =
+      assert scenarios.x86_to_arm.nixpkgsConfig.system == "x86_64-linux";
+      assert scenarios.arm_mac_to_x86.nixpkgsConfig.system == "aarch64-darwin";
+      assert scenarios.x86_to_x86.nixpkgsConfig.system == "x86_64-linux"; "✓ Nixpkgs uses build system";
 
     # Cross-system configuration
-    crossSystemConfig = assert scenarios.x86_to_arm.nixpkgsConfig ? crossSystem;
-    assert scenarios.x86_to_arm.nixpkgsConfig.crossSystem.config == "aarch64-unknown-linux-musl";
-    assert scenarios.arm_mac_to_x86.nixpkgsConfig.crossSystem.config == "x86_64-unknown-linux-musl"; "✓ Cross-system configuration is correct";
+    crossSystemConfig =
+      assert scenarios.x86_to_arm.nixpkgsConfig ? crossSystem;
+      assert scenarios.x86_to_arm.nixpkgsConfig.crossSystem.config == "aarch64-unknown-linux-musl";
+      assert scenarios.arm_mac_to_x86.nixpkgsConfig.crossSystem.config == "x86_64-unknown-linux-musl"; "✓ Cross-system configuration is correct";
 
     # Target generation
-    targetGeneration = assert scenarios.x86_to_arm.fenixTarget == "aarch64-unknown-linux-musl";
-    assert scenarios.arm_mac_to_x86.fenixTarget == "x86_64-unknown-linux-musl";
-    assert scenarios.arm_mac_native.fenixTarget == "aarch64-apple-darwin"; "✓ Target generation works correctly";
+    targetGeneration =
+      assert scenarios.x86_to_arm.fenixTarget == "aarch64-unknown-linux-musl";
+      assert scenarios.arm_mac_to_x86.fenixTarget == "x86_64-unknown-linux-musl";
+      assert scenarios.arm_mac_native.fenixTarget == "aarch64-apple-darwin"; "✓ Target generation works correctly";
   };
 
   # Correct usage patterns
