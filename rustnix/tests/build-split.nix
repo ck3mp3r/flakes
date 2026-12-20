@@ -26,26 +26,26 @@
         };
     };
 
-  # The 15-parameter signature: only the optional `installData` is left unset here,
+  # The 14-parameter signature: only the optional `installData` is left unset here,
   # because the installer fetches a published archive.
-  buildTargetOutputs = args:
+  buildTargetOutputs = options:
     rustLib.buildTargetOutputs ({
         inherit cargoToml system nixpkgs;
         cargoLock = {lockFile = fixture + "/Cargo.lock";};
         src = fixture;
         overlays = [];
       }
-      // args);
+      // options);
 
   depsOf = build: build.packages.default.cargoArtifacts;
   outOf = build: build.packages.default.outPath;
 
   # Mirrors the nu-agent consumer: the Nix build fills a cache, tests run in CI.
-  callerExtraArgs = {doCheck = false;};
+  callerFinalArgs = {doCheck = false;};
 
-  workspace = buildTargetOutputs {extraArgs = callerExtraArgs;};
+  workspace = buildTargetOutputs {finalArgs = callerFinalArgs;};
   member = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     workspaceMember = "split-app";
   };
 
@@ -56,7 +56,7 @@
     builtins.attrNames workspace
     == ["checks" "packages" "pkgs"]
     && builtins.attrNames (buildTargetOutputs {
-      extraArgs = callerExtraArgs;
+      finalArgs = callerFinalArgs;
       checks = {};
       bundle = false;
     })
@@ -78,7 +78,7 @@
   # One crate source file dropped: the deps derivation must not notice, the final
   # derivation must.
   withoutModule = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     # crane derives the dummy-source name from the source directory name, so the
     # filtered copy must keep it.
     src = lib.cleanSourceWith {
@@ -90,7 +90,7 @@
 
   # Cargo.lock changed: the deps derivation must rebuild.
   bumpedLock = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     cargoLock = {lockFile = ./fixtures/split-workspace-bumped.lock;};
   };
 
@@ -99,12 +99,12 @@
   # keyed exactly as it is when they are absent.
   depsArgsInvariant = [
     workspace
-    (buildTargetOutputs {extraArgs = {};})
-    (buildTargetOutputs {extraArgs = callerExtraArgs // {env = {AGENT_GIT_SHA = "0badc0de";};};})
-    (buildTargetOutputs {extraArgs = callerExtraArgs // {doCheck = true;};})
+    (buildTargetOutputs {finalArgs = {};})
+    (buildTargetOutputs {finalArgs = callerFinalArgs // {env = {AGENT_GIT_SHA = "0badc0de";};};})
+    (buildTargetOutputs {finalArgs = callerFinalArgs // {doCheck = true;};})
     (buildTargetOutputs {
-      extraArgs =
-        callerExtraArgs
+      finalArgs =
+        callerFinalArgs
         // {
           preBuild = "echo pre-build";
           postBuild = "echo post-build";
@@ -117,70 +117,84 @@
   ];
   depsArgsAreStable = lib.all (build: depsOf build == workspaceDeps) depsArgsInvariant;
 
-  # `depsExtraArgs` is the way to opt compilation-affecting environment in.
-  depsFollowDepsExtraArgs =
+  # `args` is the one forwarded set: a change there keys the deps derivation.
+  depsFollowArgs =
     workspaceDeps
     != depsOf (buildTargetOutputs {
-      extraArgs = callerExtraArgs;
-      depsExtraArgs = {env = {SPLIT_FIXTURE_FLAG = "1";};};
+      finalArgs = callerFinalArgs;
+      args = {env = {SPLIT_FIXTURE_FLAG = "1";};};
     });
 
-  # `commonArgs` is the bucket both crane derivations share: an env key set there
-  # reaches the deps drv and the final drv with the same value. An `env` key lands
-  # as a top-level derivation attribute, like `doCheck` below.
-  withCommonArgs = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
-    commonArgs.env.SPLIT_COMMON_FLAG = "1";
+  # `args` is forwarded verbatim to both derivations: an env key set there reaches
+  # the deps drv and the final drv with the same value. An `env` key lands as a
+  # top-level derivation attribute, like `doCheck` below.
+  withArgs = buildTargetOutputs {
+    finalArgs = callerFinalArgs;
+    args.env.SPLIT_SHARED_FLAG = "1";
   };
-  withCommonArgsDeps = depsOf withCommonArgs;
-  commonArgsEnvReachesBoth =
-    (withCommonArgsDeps.SPLIT_COMMON_FLAG or null)
+  withArgsDeps = depsOf withArgs;
+  argsEnvReachesBoth =
+    (withArgsDeps.SPLIT_SHARED_FLAG or null)
     == "1"
-    && (withCommonArgs.packages.default.SPLIT_COMMON_FLAG or null) == "1";
+    && (withArgs.packages.default.SPLIT_SHARED_FLAG or null) == "1";
 
-  commonArgsKeysDeps =
+  argsKeysDeps =
     workspaceDeps
-    != withCommonArgsDeps
-    && withCommonArgsDeps
+    != withArgsDeps
+    && withArgsDeps
     != depsOf (buildTargetOutputs {
-      extraArgs = callerExtraArgs;
-      commonArgs.env.SPLIT_COMMON_FLAG = "2";
+      finalArgs = callerFinalArgs;
+      args.env.SPLIT_SHARED_FLAG = "2";
     });
 
-  # Buckets merge deeply: `commonArgs.env` and `extraArgs.env` both survive on the
-  # final drv, while the deps drv sees only the `commonArgs` copy.
-  splitBuckets = buildTargetOutputs {
-    extraArgs = callerExtraArgs // {env.SPLIT_FINAL_ONLY = "1";};
-    commonArgs.env.SPLIT_COMMON_FLAG = "1";
+  # The `finalArgs` overlay reaches the final derivation only: the volatile env is
+  # on the final drv, the deps drv keeps the shared env and is the same drv as
+  # without the overlay.
+  withOverlay = buildTargetOutputs {
+    args.env.SPLIT_SHARED_FLAG = "1";
+    finalArgs = callerFinalArgs // {env.AGENT_GIT_SHA = "sha";};
   };
-  splitBucketsDeps = depsOf splitBuckets;
-  splitBucketsMergeEnv =
-    (splitBuckets.packages.default.SPLIT_COMMON_FLAG or null)
+  withOverlayDeps = depsOf withOverlay;
+  overlayStaysFinalOnly =
+    (withOverlayDeps.SPLIT_SHARED_FLAG or null)
     == "1"
-    && (splitBuckets.packages.default.SPLIT_FINAL_ONLY or null) == "1"
-    && (splitBucketsDeps.SPLIT_COMMON_FLAG or null) == "1"
-    && !(splitBucketsDeps ? SPLIT_FINAL_ONLY);
+    && !(withOverlayDeps ? AGENT_GIT_SHA)
+    && (withOverlay.packages.default.SPLIT_SHARED_FLAG or null) == "1"
+    && (withOverlay.packages.default.AGENT_GIT_SHA or null) == "sha"
+    && withOverlayDeps == withArgsDeps;
 
-  # A check derivation reads the shared bucket too: it keeps the deps drv and
-  # merges its own env with the `commonArgs` env instead of replacing it.
-  commonArgsCheck =
-    (buildTargetOutputs {
-      extraArgs = callerExtraArgs;
-      commonArgs.env.SPLIT_COMMON_FLAG = "1";
-      checks.clippy.env.SPLIT_CHECK_ENV = "1";
-    }).checks.clippy;
-  commonArgsChecksShareDeps =
-    commonArgsCheck.cargoArtifacts
-    == withCommonArgsDeps
-    && (commonArgsCheck.SPLIT_COMMON_FLAG or null) == "1"
-    && (commonArgsCheck.SPLIT_CHECK_ENV or null) == "1";
+  # A check derivation reads the shared `args` set and keeps the deps drv; its own
+  # inputs reach only its own derivation.
+  checkWithArgs = buildTargetOutputs {
+    finalArgs = callerFinalArgs;
+    args.env.SPLIT_SHARED_FLAG = "1";
+    checks = {
+      clippy = {};
+      nextest = {
+        nativeCheckInputs = [pkgs.hello];
+        env.SPLIT_CHECK_ENV = "1";
+      };
+    };
+  };
+  clippyWithArgs = checkWithArgs.checks.clippy;
+  nextestWithArgs = checkWithArgs.checks.nextest;
+  checksShareDepsAndArgs =
+    clippyWithArgs.cargoArtifacts
+    == withArgsDeps
+    && nextestWithArgs.cargoArtifacts == withArgsDeps
+    && (clippyWithArgs.SPLIT_SHARED_FLAG or null) == "1"
+    && lib.elem pkgs.hello (nextestWithArgs.nativeBuildInputs or [])
+    && (nextestWithArgs.SPLIT_CHECK_ENV or null) == "1"
+    && !(withArgsDeps ? SPLIT_CHECK_ENV)
+    && !(checkWithArgs.packages.default ? SPLIT_CHECK_ENV);
 
   # Crane's defaults: `cargo check --all-targets` then `cargo build` in the build
   # phase, and `cargo test --no-run` in the check phase, which is what compiles
-  # the dev-dependencies into the artifacts.
+  # the dev-dependencies into the artifacts. The deps drv marks itself deps-only.
   depsDrv = depsOf workspace;
   depsKeepsCraneDefaults =
     depsDrv.doCheck
+    && depsDrv.CRANE_BUILD_DEPS_ONLY == 1
     && lib.hasInfix "cargoWithProfile check" depsDrv.buildPhase
     && lib.hasInfix "--all-targets" depsDrv.buildPhase
     && lib.hasInfix "cargoWithProfile build" depsDrv.buildPhase
@@ -212,7 +226,7 @@
 
   # Check derivations share the deps drv. Their own inputs are theirs alone.
   withChecks = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     checks = {
       nextest = {
         nativeCheckInputs = [pkgs.hello];
@@ -246,12 +260,12 @@
   # drv and nothing else.
   nextestEnvVariant =
     (buildTargetOutputs {
-      extraArgs = callerExtraArgs;
+      finalArgs = callerFinalArgs;
       checks.nextest.env.SPLIT_CHECK_ENV = "2";
     }).checks.nextest;
   nextestPartitioned =
     (buildTargetOutputs {
-      extraArgs = callerExtraArgs;
+      finalArgs = callerFinalArgs;
       checks.nextest = {
         partitions = 2;
         partitionType = "hash";
@@ -272,7 +286,7 @@
 
   # A member build produces no checks, and the return shape does not change.
   memberWithChecks = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     workspaceMember = "split-app";
     checks.nextest = {};
   };
@@ -285,7 +299,7 @@
   # name, and `version` replaces the parsed version. A cross target adds a
   # `static-<triple>-` infix to the name, so match by prefix and version.
   labelled = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     pname = "label";
     version = "9.9.9";
   };
@@ -300,7 +314,7 @@
   # `bundle = true` replaces the second `buildTargetOutputs` call a consumer used to
   # make with `archiveAndHash = true`: one call, one build.
   bundled = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     bundle = true;
   };
   bundleIsExported =
@@ -319,14 +333,14 @@
   };
 
   withInstall = buildTargetOutputs {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     inherit installData;
   };
 
   # An explicit `pname`/`version` reaches the installer name too, and `default` stays
   # the source build of that same call.
   overrideArgs = {
-    extraArgs = callerExtraArgs;
+    finalArgs = callerFinalArgs;
     pname = "installer";
     version = "1.2.3";
   };
@@ -374,16 +388,16 @@ in
   "a workspace source edit changed the deps derivation";
   assert lib.assertMsg depsArgsAreStable
   "a caller-only attribute keyed the deps derivation";
-  assert lib.assertMsg depsFollowDepsExtraArgs
-  "a depsExtraArgs change did not key the deps derivation";
-  assert lib.assertMsg commonArgsEnvReachesBoth
-  "a `commonArgs` env key did not reach the deps and the final derivation with the same value";
-  assert lib.assertMsg commonArgsKeysDeps
-  "a `commonArgs` change did not key the deps derivation";
-  assert lib.assertMsg splitBucketsMergeEnv
-  "`commonArgs.env` and `extraArgs.env` did not merge on the final derivation, or a final-only env key reached the deps derivation";
-  assert lib.assertMsg commonArgsChecksShareDeps
-  "a check derivation with `commonArgs` did not share the deps derivation, or lost a `commonArgs` env key";
+  assert lib.assertMsg depsFollowArgs
+  "an `args` change did not key the deps derivation";
+  assert lib.assertMsg argsEnvReachesBoth
+  "an `args.env` key did not reach the deps and the final derivation with the same value";
+  assert lib.assertMsg argsKeysDeps
+  "an `args` change did not key the deps derivation";
+  assert lib.assertMsg overlayStaysFinalOnly
+  "the `finalArgs` overlay did not stay on the final derivation, or it changed the deps derivation";
+  assert lib.assertMsg checksShareDepsAndArgs
+  "a check derivation did not share the deps derivation, lost the shared `args.env`, or leaked its own inputs";
   assert lib.assertMsg depsKeepsCraneDefaults
   "the deps derivation does not run crane's default build and check commands";
   assert lib.assertMsg depsPackageIsExported

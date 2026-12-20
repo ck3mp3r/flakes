@@ -94,7 +94,7 @@
       cargoLock = {lockFile = fixture + "/Cargo.lock";};
       src = fixture;
       inherit (cross) toolchain;
-      extraArgs.doCheck = false;
+      finalArgs.doCheck = false;
     };
 
   # The whole-workspace path returns `{ final; deps; }`; the member path returns the

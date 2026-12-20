@@ -29,7 +29,7 @@
     cargoLock = {lockFile = fixture + "/Cargo.lock";};
     src = fixture;
     overlays = [];
-    extraArgs.doCheck = false;
+    finalArgs.doCheck = false;
     checks = {
       nextest.nativeCheckInputs = [pkgs.hello];
       clippy = {};
