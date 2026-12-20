@@ -183,6 +183,7 @@
     == withArgsDeps
     && nextestWithArgs.cargoArtifacts == withArgsDeps
     && (clippyWithArgs.SPLIT_SHARED_FLAG or null) == "1"
+    && (nextestWithArgs.SPLIT_SHARED_FLAG or null) == "1"
     && lib.elem pkgs.hello (nextestWithArgs.nativeBuildInputs or [])
     && (nextestWithArgs.SPLIT_CHECK_ENV or null) == "1"
     && !(withArgsDeps ? SPLIT_CHECK_ENV)

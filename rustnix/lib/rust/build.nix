@@ -24,11 +24,17 @@
     then cargoLock
     else {lockFile = cargoLock;};
 
+  # The library's one merge rule: `base // overlay`, plus a one-level `env` union
+  # so an overlay that sets its own env keys keeps the base ones. The overlay wins
+  # a duplicate key, and nothing merges below `env`.
+  overlayArgs = base: overlay:
+    base // overlay // {env = (base.env or {}) // (overlay.env or {});};
+
   # One crane-shaped argument set, forwarded verbatim to `buildDepsOnly`, to
   # `buildPackage` and to the check derivations. The library injects the name,
   # version, source, lock file and `strictDeps` so the derivations and the package
-  # set keys agree; the caller's `args` supplies everything else and wins on a
-  # duplicate of any other key.
+  # set keys agree; the caller's `args` supplies everything else. The
+  # library-injected keys win on a duplicate.
   craneArgs =
     args
     // {
@@ -45,12 +51,8 @@
   # The final derivation takes `craneArgs` and then the caller's `finalArgs`
   # overlay: volatile env, the build and install hooks, `doCheck`. `env` is the one
   # attribute the overlay adds to instead of replacing, because both caller sets
-  # own env keys; on a duplicate key the overlay wins. Every other attribute is
-  # replaced whole, and nothing merges below `env`.
-  finalSet =
-    craneArgs
-    // finalArgs
-    // {env = (craneArgs.env or {}) // (finalArgs.env or {});};
+  # own env keys.
+  finalSet = overlayArgs craneArgs finalArgs;
 
   # Only the final derivation installs binaries, so the Darwin rewrite of the
   # libiconv reference stays there.
@@ -75,16 +77,16 @@ in
     (pkgs.makeRustPlatform {
       cargo = toolchain;
       rustc = toolchain;
-    }).buildRustPackage ({
-        inherit pname version src cargoLock cargoBuildFlags;
-        buildInputs = args.buildInputs or [];
-        nativeBuildInputs = args.nativeBuildInputs or [];
+    }).buildRustPackage (overlayArgs
+      ({
+          inherit pname version src cargoLock cargoBuildFlags;
+          buildInputs = args.buildInputs or [];
+          nativeBuildInputs = args.nativeBuildInputs or [];
 
-        postFixup = darwinPostFixup;
-      }
-      // args
-      // finalArgs
-      // {env = (args.env or {}) // (finalArgs.env or {});})
+          postFixup = darwinPostFixup;
+        }
+        // args)
+      finalArgs)
   else let
     # The whole-workspace split returns both derivations so the caller can export
     # the deps drv: a binary cache can push it on its own.
@@ -99,21 +101,23 @@ in
     deps = craneLib.buildDepsOnly craneArgs;
 
     # Check derivations reuse the deps artifacts, so they recompile only the
-    # workspace crates. Each entry adds its own inputs (`nativeCheckInputs`, `env`,
-    # `partitions`) on top of the shared set.
+    # workspace crates. Each entry keeps its own inputs (`nativeCheckInputs`, `env`,
+    # `partitions`) on top of the shared set, and its `env` unions with `args.env`
+    # instead of replacing it: a test-time variable must not drop a
+    # compile-affecting one and rerun the dependency build scripts.
     checkDrvs =
       if checks == null
       then {}
       else
         pkgs.lib.optionalAttrs (checks ? nextest) {
-          nextest = craneLib.cargoNextest (craneArgs // {cargoArtifacts = deps;} // checks.nextest);
+          nextest = craneLib.cargoNextest (overlayArgs (craneArgs // {cargoArtifacts = deps;}) checks.nextest);
         }
         // pkgs.lib.optionalAttrs (checks ? clippy) {
-          clippy = craneLib.cargoClippy (craneArgs // {cargoArtifacts = deps;} // checks.clippy);
+          clippy = craneLib.cargoClippy (overlayArgs (craneArgs // {cargoArtifacts = deps;}) checks.clippy);
         }
         // pkgs.lib.optionalAttrs (checks ? fmt) {
           # `cargoFmt` sets `cargoArtifacts = null`: it reads sources only.
-          fmt = craneLib.cargoFmt (craneArgs // checks.fmt);
+          fmt = craneLib.cargoFmt (overlayArgs craneArgs checks.fmt);
         };
   in {
     final = craneLib.buildPackage (finalSet

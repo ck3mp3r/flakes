@@ -207,8 +207,8 @@ the library, not in a caller argument.
 
 **Checks:** pass `checks` to build the crane check derivations next to the
 final one. The default, `{}`, produces none. The value is an attrset with
-optional keys `nextest`, `clippy` and `fmt`; each value is forwarded to the
-matching crane call as extra arguments:
+optional keys `nextest`, `clippy` and `fmt`; every check derivation receives
+`args` — including `args.env` — and the matching entry is merged on top of it:
 
 ```nix
 buildTargetOutputs {
@@ -229,9 +229,12 @@ buildTargetOutputs {
 `nextest` and `clippy` take the deps derivation through `cargoArtifacts`, so
 they reuse its artifacts. `fmt` does not: it reads sources only. Inputs the
 checks need (`nativeCheckInputs`, `env`) stay out of the deps derivation, so
-enabling a check does not change its hash. `clippy` and `rustfmt` are
-components of the shared toolchain, so crane takes both from it, and the clippy
-driver resolves the sysroot that carries the host and the target stdlibs.
+enabling a check does not change its hash. A check entry's own `env` is unioned
+with `args.env`, the entry winning a duplicate key, so a test-time variable never
+drops a compile-affecting one and never makes the check rebuild the dependency
+graph. `clippy` and `rustfmt` are components of the shared toolchain, so crane
+takes both from it, and the clippy driver resolves the sysroot that carries the
+host and the target stdlibs.
 
 `checks` sits beside `packages` in the single return, so a flake-parts consumer
 binds both without tripping the `package` type check on `perSystem`. One call also
