@@ -1,6 +1,7 @@
 {
   cargoLock,
   checks ? null,
+  commonArgs ? {},
   craneLib,
   depsExtraArgs ? {},
   extraArgs ? {},
@@ -24,22 +25,27 @@
     then cargoLock
     else {lockFile = cargoLock;};
 
+  # `//` is shallow, so a plain merge of two buckets that both carry `env` would
+  # drop the sibling keys of one of them. Merge `env` one level deep instead.
+  mergeArgs = a: b:
+    a // b // {env = (a.env or {}) // (b.env or {});};
+
   # Attributes that change how the dependency graph compiles. Both crane
   # derivations must see the same values, or the deps cache misses when they
-  # change.
-  sharedArgs = {
-    inherit pname version src;
-    cargoLock = cargoLockConfig.lockFile;
-    outputHashes = cargoLockConfig.outputHashes or {};
-    # `buildRustPackage` sets strictDeps; crane leaves it at the stdenv
-    # default. Keep the hook ordering and PATH the current builds rely on.
-    strictDeps = true;
-    buildInputs = extraArgs.buildInputs or [];
-    nativeBuildInputs = extraArgs.nativeBuildInputs or [];
-  };
-
-  # The final derivation takes every caller attribute.
-  commonArgs = sharedArgs // extraArgs;
+  # change. `commonArgs` carries the caller values both derivations need to see
+  # identically (compile-affecting `env`: pkg-config paths, `-sys` flags).
+  sharedArgs =
+    {
+      inherit pname version src;
+      cargoLock = cargoLockConfig.lockFile;
+      outputHashes = cargoLockConfig.outputHashes or {};
+      # `buildRustPackage` sets strictDeps; crane leaves it at the stdenv
+      # default. Keep the hook ordering and PATH the current builds rely on.
+      strictDeps = true;
+      buildInputs = extraArgs.buildInputs or [];
+      nativeBuildInputs = extraArgs.nativeBuildInputs or [];
+    }
+    // commonArgs;
 
   # Only the final derivation installs binaries, so the Darwin rewrite of the
   # libiconv reference stays there.
@@ -55,23 +61,31 @@
     done
   '';
 
+  # The final derivation takes `commonArgs` (through `sharedArgs`) and then every
+  # caller `extraArgs` attribute. `extraArgs` is applied last, so on an attribute
+  # set in both buckets `extraArgs` wins, including on a duplicate `env` key.
+  finalBase = mergeArgs sharedArgs extraArgs;
+
   finalArgs =
-    commonArgs
+    finalBase
     // {
-      postFixup = (commonArgs.postFixup or "") + darwinPostFixup;
+      postFixup = (finalBase.postFixup or "") + darwinPostFixup;
     };
 
   # Dependencies only. crane derives a dummy source from Cargo.lock and the
   # Cargo.toml files, so editing crate sources does not dirty this derivation.
   #
-  # Only `sharedArgs` and the caller's `depsExtraArgs` reach it. The rest of
-  # `extraArgs` would key the deps derivation on caller-volatile values: an `env`
-  # that changes every commit, the build and install hooks, and `doCheck`, which
-  # consumers set to false and which would then skip crane's check phase and
-  # leave the dev-dependencies out of the artifacts. Crane's default build
-  # (`cargo check --all-targets`, then `cargo build`) and check (`cargo test
-  # --no-run`) commands apply.
-  depsArgs = sharedArgs // depsExtraArgs;
+  # Only `sharedArgs` (including `commonArgs`) and the caller's `depsExtraArgs`
+  # reach it. The rest of `extraArgs` would key the deps derivation on
+  # caller-volatile values: an `env` that changes every commit, the build and
+  # install hooks, and `doCheck`, which consumers set to false and which would
+  # then skip crane's check phase and leave the dev-dependencies out of the
+  # artifacts. Crane's default build (`cargo check --all-targets`, then `cargo
+  # build`) and check (`cargo test --no-run`) commands apply.
+  #
+  # crane itself forces `CRANE_BUILD_DEPS_ONLY = 1` into the deps env after the
+  # caller env, so a `commonArgs.env` key of that name is a caller error.
+  depsArgs = mergeArgs sharedArgs depsExtraArgs;
 in
   if workspaceMember != null
   then
@@ -102,8 +116,7 @@ in
     # `overrideToolchain` splices `clippy`/`rustfmt` from the shared toolchain,
     # which carries both, so the checks need no extra tools.
     mkCheckArgs = base: extraArgs:
-      base
-      // extraArgs
+      mergeArgs base extraArgs
       // {
         nativeBuildInputs =
           (base.nativeBuildInputs or [])

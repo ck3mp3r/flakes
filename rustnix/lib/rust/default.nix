@@ -208,6 +208,7 @@
     pname ? null,
     version ? null,
     workspaceMember ? null,
+    commonArgs ? {},
     depsExtraArgs ? {},
     extraArgs ? {},
     checks ? {},
@@ -251,7 +252,7 @@
     # The whole-workspace path returns both derivations of the crane split; the
     # member path returns the single `buildRustPackage` derivation.
     buildResult = cross.callPackage ./build.nix {
-      inherit cargoLock depsExtraArgs extraArgs craneLib src workspaceMember;
+      inherit cargoLock commonArgs depsExtraArgs extraArgs craneLib src workspaceMember;
       inherit (cross) toolchain;
       checks =
         if checks == {}

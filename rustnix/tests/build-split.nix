@@ -26,7 +26,7 @@
         };
     };
 
-  # The 14-parameter signature: only the optional `installData` is left unset here,
+  # The 15-parameter signature: only the optional `installData` is left unset here,
   # because the installer fetches a published archive.
   buildTargetOutputs = args:
     rustLib.buildTargetOutputs ({
@@ -124,6 +124,56 @@
       extraArgs = callerExtraArgs;
       depsExtraArgs = {env = {SPLIT_FIXTURE_FLAG = "1";};};
     });
+
+  # `commonArgs` is the bucket both crane derivations share: an env key set there
+  # reaches the deps drv and the final drv with the same value. An `env` key lands
+  # as a top-level derivation attribute, like `doCheck` below.
+  withCommonArgs = buildTargetOutputs {
+    extraArgs = callerExtraArgs;
+    commonArgs.env.SPLIT_COMMON_FLAG = "1";
+  };
+  withCommonArgsDeps = depsOf withCommonArgs;
+  commonArgsEnvReachesBoth =
+    (withCommonArgsDeps.SPLIT_COMMON_FLAG or null)
+    == "1"
+    && (withCommonArgs.packages.default.SPLIT_COMMON_FLAG or null) == "1";
+
+  commonArgsKeysDeps =
+    workspaceDeps
+    != withCommonArgsDeps
+    && withCommonArgsDeps
+    != depsOf (buildTargetOutputs {
+      extraArgs = callerExtraArgs;
+      commonArgs.env.SPLIT_COMMON_FLAG = "2";
+    });
+
+  # Buckets merge deeply: `commonArgs.env` and `extraArgs.env` both survive on the
+  # final drv, while the deps drv sees only the `commonArgs` copy.
+  splitBuckets = buildTargetOutputs {
+    extraArgs = callerExtraArgs // {env.SPLIT_FINAL_ONLY = "1";};
+    commonArgs.env.SPLIT_COMMON_FLAG = "1";
+  };
+  splitBucketsDeps = depsOf splitBuckets;
+  splitBucketsMergeEnv =
+    (splitBuckets.packages.default.SPLIT_COMMON_FLAG or null)
+    == "1"
+    && (splitBuckets.packages.default.SPLIT_FINAL_ONLY or null) == "1"
+    && (splitBucketsDeps.SPLIT_COMMON_FLAG or null) == "1"
+    && !(splitBucketsDeps ? SPLIT_FINAL_ONLY);
+
+  # A check derivation reads the shared bucket too: it keeps the deps drv and
+  # merges its own env with the `commonArgs` env instead of replacing it.
+  commonArgsCheck =
+    (buildTargetOutputs {
+      extraArgs = callerExtraArgs;
+      commonArgs.env.SPLIT_COMMON_FLAG = "1";
+      checks.clippy.env.SPLIT_CHECK_ENV = "1";
+    }).checks.clippy;
+  commonArgsChecksShareDeps =
+    commonArgsCheck.cargoArtifacts
+    == withCommonArgsDeps
+    && (commonArgsCheck.SPLIT_COMMON_FLAG or null) == "1"
+    && (commonArgsCheck.SPLIT_CHECK_ENV or null) == "1";
 
   # Crane's defaults: `cargo check --all-targets` then `cargo build` in the build
   # phase, and `cargo test --no-run` in the check phase, which is what compiles
@@ -326,6 +376,14 @@ in
   "a caller-only attribute keyed the deps derivation";
   assert lib.assertMsg depsFollowDepsExtraArgs
   "a depsExtraArgs change did not key the deps derivation";
+  assert lib.assertMsg commonArgsEnvReachesBoth
+  "a `commonArgs` env key did not reach the deps and the final derivation with the same value";
+  assert lib.assertMsg commonArgsKeysDeps
+  "a `commonArgs` change did not key the deps derivation";
+  assert lib.assertMsg splitBucketsMergeEnv
+  "`commonArgs.env` and `extraArgs.env` did not merge on the final derivation, or a final-only env key reached the deps derivation";
+  assert lib.assertMsg commonArgsChecksShareDeps
+  "a check derivation with `commonArgs` did not share the deps derivation, or lost a `commonArgs` env key";
   assert lib.assertMsg depsKeepsCraneDefaults
   "the deps derivation does not run crane's default build and check commands";
   assert lib.assertMsg depsPackageIsExported
