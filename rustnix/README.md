@@ -72,7 +72,7 @@ Builds one Rust package for the `system` it is given, and returns the package se
   workspaceMember      # Build one member with `-p <name>` instead of the workspace (default: null)
   commonArgs           # Args both crane derivations see identically: compile-affecting env (default: {})
   depsExtraArgs        # Additional args passed to the deps build only: crane plumbing (default: {})
-  extraArgs            # Additional args passed to the final build (default: {})
+  extraArgs            # Additional args for the final build; its build inputs reach both (default: {})
   checks               # Check derivations to build: { nextest; clippy; fmt; } (default: {})
   bundle               # Also produce the .tgz archive under `bundle` (default: false)
   installData          # Pre-built release archives by system, adds `install-from-release` (default: null)
@@ -136,15 +136,19 @@ The caller arguments come in three buckets:
   and the check derivations see them identically. A change here keys the deps
   derivation by design.
 - `extraArgs` — final-only: hooks, `doCheck`, volatile env. A change here keys
-  only the final derivation.
+  only the final derivation. Its `buildInputs` and `nativeBuildInputs` are the
+  exception: the library always forwards them to both derivations, so a change
+  in the build inputs keys the deps derivation too.
 - `depsExtraArgs` — deps-only: crane plumbing for the deps derivation, such as
   a `RUSTC_WRAPPER`-class workaround or a deps-side install-phase tweak. This is
   rare, and `-sys` flags are not plumbing.
 
 The `env` attrsets of the buckets merge one key deep, so `extraArgs.env.X` and
-`commonArgs.env.Y` both reach the final derivation. On any other attribute set
-in two buckets, `extraArgs` wins, because it is merged last. Callers avoid the
-conflict by keeping the buckets for different purposes. Crane also forces
+`commonArgs.env.Y` both reach the final derivation, and `commonArgs.env.Y` and
+`depsExtraArgs.env.Z` both reach the deps derivation. On any other attribute set
+in two buckets, the bucket merged last wins: on the final derivation that is
+`extraArgs`, on the deps derivation `depsExtraArgs`. Callers avoid the conflict
+by keeping the buckets for different purposes. Crane also forces
 `CRANE_BUILD_DEPS_ONLY = 1` into the deps env after the caller env, so a
 `commonArgs.env` key of that name is a caller error.
 
@@ -284,6 +288,8 @@ buildTargetOutputs {
   extraArgs = {
     doCheck = false;
     env.AGENT_GIT_SHA = self.rev or "dirty";
+    # `buildInputs`/`nativeBuildInputs` are forwarded to both derivations and
+    # key the deps derivation.
     buildInputs = [ pkgs.aws-lc ];
   };
 
