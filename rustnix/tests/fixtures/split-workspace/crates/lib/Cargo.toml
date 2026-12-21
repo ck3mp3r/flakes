@@ -2,3 +2,8 @@
 name = "split-lib"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+# A small pure-Rust registry crate, so the fixture has a vendored crate to
+# override.
+hex = "0.4.3"

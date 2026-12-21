@@ -210,6 +210,8 @@
     workspaceMember ? null,
     args ? {},
     finalArgs ? {},
+    overrideVendorCargoPackage ? _: drv: drv,
+    overrideVendorGitCheckout ? _: drv: drv,
     checks ? {},
     bundle ? false,
     installData ? null,
@@ -251,7 +253,7 @@
     # The whole-workspace path returns both derivations of the crane split; the
     # member path returns the single `buildRustPackage` derivation.
     buildResult = cross.callPackage ./build.nix {
-      inherit args cargoLock craneLib finalArgs src workspaceMember;
+      inherit args cargoLock craneLib finalArgs overrideVendorCargoPackage overrideVendorGitCheckout src workspaceMember;
       inherit (cross) toolchain;
       checks =
         if checks == {}

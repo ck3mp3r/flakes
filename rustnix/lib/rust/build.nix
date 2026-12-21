@@ -4,6 +4,8 @@
   checks ? null,
   craneLib,
   finalArgs ? {},
+  overrideVendorCargoPackage ? _: drv: drv,
+  overrideVendorGitCheckout ? _: drv: drv,
   pname,
   pkgs,
   src,
@@ -30,11 +32,23 @@
   overlayArgs = base: overlay:
     base // overlay // {env = (base.env or {}) // (overlay.env or {});};
 
+  # One vendor derivation for every crane derivation of this build: the deps drv,
+  # the final drv and the check derivations all read the same vendored sources,
+  # so the overrides apply once. crane would otherwise compute it per derivation.
+  # A caller `args.cargoVendorDir` wins and this binding is then never forced.
+  craneVendorDir = craneLib.vendorCargoDeps {
+    inherit src;
+    cargoLock = cargoLockConfig.lockFile;
+    outputHashes = cargoLockConfig.outputHashes or {};
+    inherit overrideVendorCargoPackage overrideVendorGitCheckout;
+  };
+
   # One crane-shaped argument set, forwarded verbatim to `buildDepsOnly`, to
   # `buildPackage` and to the check derivations. The library injects the name,
-  # version, source, lock file and `strictDeps` so the derivations and the package
-  # set keys agree; the caller's `args` supplies everything else. The
-  # library-injected keys win on a duplicate.
+  # version, source, lock file, `strictDeps` and the vendor derivation so the
+  # derivations and the package set keys agree; the caller's `args` supplies
+  # everything else. The library-injected keys win on a duplicate, except
+  # `cargoVendorDir`: a caller `args.cargoVendorDir` wins over the injected one.
   craneArgs =
     args
     // {
@@ -46,6 +60,9 @@
     }
     // pkgs.lib.optionalAttrs (cargoLockConfig ? outputHashes) {
       inherit (cargoLockConfig) outputHashes;
+    }
+    // pkgs.lib.optionalAttrs (!args ? cargoVendorDir) {
+      cargoVendorDir = craneVendorDir;
     };
 
   # The final derivation takes `craneArgs` and then the caller's `finalArgs`

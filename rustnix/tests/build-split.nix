@@ -189,6 +189,55 @@
     && !(withArgsDeps ? SPLIT_CHECK_ENV)
     && !(checkWithArgs.packages.default ? SPLIT_CHECK_ENV);
 
+  # crane's vendoring overrides: the identity defaults change nothing, and a real
+  # override patches the fixture's one registry crate (`hex`) once, in the
+  # vendor derivation the deps drv, the final drv and the checks all read.
+  identityOverrides = buildTargetOutputs {
+    finalArgs = callerFinalArgs;
+    overrideVendorCargoPackage = _: drv: drv;
+    overrideVendorGitCheckout = _: drv: drv;
+  };
+  identityOverridesChangeNothing =
+    depsOf identityOverrides
+    == workspaceDeps
+    && outOf identityOverrides == outOf workspace;
+
+  patchedVendor = buildTargetOutputs {
+    finalArgs = callerFinalArgs;
+    checks = {
+      nextest = {};
+      clippy = {};
+    };
+    overrideVendorCargoPackage = p: drv:
+      if p.name == "hex"
+      then drv.overrideAttrs (old: {postInstall = (old.postInstall or "") + "touch $out/hex-vendor-marker";})
+      else drv;
+  };
+  patchedVendorDeps = depsOf patchedVendor;
+  patchedVendorDir = patchedVendorDeps.cargoVendorDir;
+  vendorOverridePatchesOneCrate =
+    patchedVendorDeps
+    != workspaceDeps
+    && patchedVendorDir == patchedVendor.packages.default.cargoVendorDir
+    && patchedVendorDir == patchedVendor.checks.nextest.cargoVendorDir
+    && patchedVendorDir == patchedVendor.checks.clippy.cargoVendorDir
+    && !(patchedVendorDeps ? overrideVendorCargoPackage)
+    && !(patchedVendorDeps ? overrideVendorGitCheckout)
+    && !(patchedVendor.packages.default ? overrideVendorCargoPackage)
+    && !(patchedVendor.packages.default ? overrideVendorGitCheckout);
+
+  # A caller `args.cargoVendorDir` wins over the vendor derivation the library
+  # injects.
+  callerVendorDir = buildTargetOutputs {
+    finalArgs = callerFinalArgs;
+    args.cargoVendorDir = pkgs.emptyDirectory;
+  };
+  callerVendorDirWins =
+    toString (depsOf callerVendorDir).cargoVendorDir
+    == toString pkgs.emptyDirectory
+    && toString callerVendorDir.packages.default.cargoVendorDir
+    == toString pkgs.emptyDirectory;
+
   # Crane's defaults: `cargo check --all-targets` then `cargo build` in the build
   # phase, and `cargo test --no-run` in the check phase, which is what compiles
   # the dev-dependencies into the artifacts. The deps drv marks itself deps-only.
@@ -399,6 +448,12 @@ in
   "the `finalArgs` overlay did not stay on the final derivation, or it changed the deps derivation";
   assert lib.assertMsg checksShareDepsAndArgs
   "a check derivation did not share the deps derivation, lost the shared `args.env`, or leaked its own inputs";
+  assert lib.assertMsg identityOverridesChangeNothing
+  "an identity `overrideVendorCargoPackage`/`overrideVendorGitCheckout` changed a derivation";
+  assert lib.assertMsg vendorOverridePatchesOneCrate
+  "a `overrideVendorCargoPackage` did not key the deps derivation, or the derivations do not share one vendor derivation, or an override leaked into the derivation args";
+  assert lib.assertMsg callerVendorDirWins
+  "an `args.cargoVendorDir` did not win over the vendor derivation the library injects";
   assert lib.assertMsg depsKeepsCraneDefaults
   "the deps derivation does not run crane's default build and check commands";
   assert lib.assertMsg depsPackageIsExported
@@ -456,5 +511,9 @@ in
       test -e ${nextestCheck}
       test -e ${clippyCheck}
       test -e ${fmtCheck}
+      # The vendoring override patched the vendored `hex` crate, and the deps
+      # drv builds against that patched vendor derivation.
+      find -L ${patchedVendorDir} -name hex-vendor-marker | grep -q .
+      test -e ${patchedVendorDeps}
       touch $out
     ''

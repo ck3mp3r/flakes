@@ -72,13 +72,15 @@ Builds one Rust package for the `system` it is given, and returns the package se
   workspaceMember      # Build one member with `-p <name>` instead of the workspace (default: null)
   args                 # The crane argument set every derivation receives (default: {})
   finalArgs            # Overlay for the final derivation only: volatile env, hooks, doCheck (default: {})
+  overrideVendorCargoPackage # crane's override for one vendored lock package (default: identity)
+  overrideVendorGitCheckout  # crane's override for one vendored git checkout (default: identity)
   checks               # Check derivations to build: { nextest; clippy; fmt; } (default: {})
   bundle               # Also produce the .tgz archive under `bundle` (default: false)
   installData          # Pre-built release archives by system, adds `install-from-release` (default: null)
 }
 ```
 
-`buildTargetOutputs` accepts exactly the 14 parameters listed above. The
+`buildTargetOutputs` accepts exactly the 16 parameters listed above. The
 argument pattern has no catch-all, so any other attribute fails evaluation
 instead of being silently ignored. Native inputs go in `args.nativeBuildInputs`,
 and `bundle = true` produces the archive in the same call.
@@ -306,9 +308,22 @@ buildTargetOutputs {
 ```
 
 Source-level per-crate fixes (patching one dependency crate) use crane's
-`overrideVendorCargoPackage` / `overrideVendorGitCheckout`. Define the override
-attrset once in `args` so both derivations see an identical copy and both vendor
-runs match.
+`overrideVendorCargoPackage` / `overrideVendorGitCheckout` parameters of
+`buildTargetOutputs`, with crane's own names, defaults and signatures: a
+function `p: drv: drv'` where `p` is the lock package (`{ name; version; source;
+checksum; }`) and `drv` the downloaded crate. A typical override adds a
+`prePatch` or returns a small patched derivation for one crate and leaves the
+rest alone.
+
+The library calls `vendorCargoDeps` once and injects the result as
+`args.cargoVendorDir`, so the deps derivation, the final derivation and the check
+derivations all read the same vendored tree and the override runs once. A caller
+who passes `args.cargoVendorDir` wins; the library's vendor derivation is then
+not built at all. The two overrides apply to the crane split only: a member build
+(`workspaceMember`) vendors through `buildRustPackage`, which ignores them.
+
+The two names never appear in the forwarded `args`: they are consumed by the
+vendor derivation only.
 
 ### `mkPkgs`
 
