@@ -317,10 +317,13 @@ rest alone.
 
 The library calls `vendorCargoDeps` once and injects the result as
 `args.cargoVendorDir`, so the deps derivation, the final derivation and the check
-derivations all read the same vendored tree and the override runs once. A caller
-who passes `args.cargoVendorDir` wins; the library's vendor derivation is then
-not built at all. The two overrides apply to the crane split only: a member build
-(`workspaceMember`) vendors through `buildRustPackage`, which ignores them.
+derivations all read the same vendored tree and the override runs once. The
+whole `args` set goes into that call, the same set crane's own internal call
+gets, so crane's other vendoring inputs (`registries`, `cargoLockContents`,
+`cargoLockParsed`) still reach it. A caller who passes `args.cargoVendorDir`
+wins; the library's vendor derivation is then not built at all. The two
+overrides apply to the crane split only: a member build (`workspaceMember`)
+vendors through `buildRustPackage`, which ignores them.
 
 The two names never appear in the forwarded `args`: they are consumed by the
 vendor derivation only.

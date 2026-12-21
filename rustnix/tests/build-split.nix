@@ -26,7 +26,7 @@
         };
     };
 
-  # The 14-parameter signature: only the optional `installData` is left unset here,
+  # The 16-parameter signature: only the optional `installData` is left unset here,
   # because the installer fetches a published archive.
   buildTargetOutputs = options:
     rustLib.buildTargetOutputs ({
@@ -237,6 +237,20 @@
     == toString pkgs.emptyDirectory
     && toString callerVendorDir.packages.default.cargoVendorDir
     == toString pkgs.emptyDirectory;
+
+  # The whole forwarded set goes into `vendorCargoDeps`, the same set crane's own
+  # internal call gets, so crane's other vendoring inputs still reach it: here
+  # `args.registries` (an alternate registry for vendoring) builds a different
+  # vendor derivation. Only `cargoVendorDir` is read from that build: crane also
+  # hands `registries` to `mkDerivation`, where nixpkgs cannot coerce an attrset,
+  # so its derivation path is not asked for.
+  registriesVendor = buildTargetOutputs {
+    finalArgs = callerFinalArgs;
+    args.registries = {mirror = "https://github.com/rust-lang/crates.io-index";};
+  };
+  registriesReachTheVendorDir =
+    (depsOf registriesVendor).cargoVendorDir
+    != workspaceDeps.cargoVendorDir;
 
   # Crane's defaults: `cargo check --all-targets` then `cargo build` in the build
   # phase, and `cargo test --no-run` in the check phase, which is what compiles
@@ -454,6 +468,8 @@ in
   "a `overrideVendorCargoPackage` did not key the deps derivation, or the derivations do not share one vendor derivation, or an override leaked into the derivation args";
   assert lib.assertMsg callerVendorDirWins
   "an `args.cargoVendorDir` did not win over the vendor derivation the library injects";
+  assert lib.assertMsg registriesReachTheVendorDir
+  "an `args.registries` value did not reach the vendor derivation";
   assert lib.assertMsg depsKeepsCraneDefaults
   "the deps derivation does not run crane's default build and check commands";
   assert lib.assertMsg depsPackageIsExported
